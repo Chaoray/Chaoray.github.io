@@ -772,3 +772,141 @@ int main() {
 ---
 
 一段（File IO & Process）的 Cheatsheet：[SP-Midterm-Cheatsheet](SP-Midterm-Cheatsheet.txt) ，每頁 4 面可以壓到 2 頁以下。
+
+--- 
+
+### Signal
+
+Signal 信號，用來通知一個進程某個事件發生了，進程可以註冊 signal handler 來捕捉與處理信號，由於信號能在任一時間點抵達，所以是一種異步的溝通方式。
+
+假設 Process A 要發起信號給 Process B， Kernel 首先會接收到 Process A 的信號，接著作以下三者其中一個：
+- 忽略信號
+- 用 Process B 的 signal handler 處理信號
+- 用預設 signal handler 處理信號
+
+如果選擇用 Process B 的 signal handler 處理信號，Kernel 會先將該信號設成 pending 狀態，再去檢查該信號能不能被送達（deliver）到 Process B（根據 Process B 對該信號的設定）。如果 Process B 設定阻擋（block）該信號，且 Process B 沒有忽略該信號，信號會被保留，直到：
+- Process B 設定不阻擋該信號
+- Process B 設定忽略該信號
+
+> [!INFO] 多個信號的 Race Condition
+> 如果多個被阻擋的信號同時抵達 Process B，且 Process B 在信號送達後 unblock 這些信號，在 Linux 中只有一個信號會被執行；POSIX.1 則允許信號被多次執行。
+> 如果多個信號同時被**送達**到 Process B，那麼這些信號不一定會按抵達順序執行。
+
+在執行 signal handler 時， Process B 會先保留先前的執行狀態，然後「context switch」到 signal handler，待 handler 執行完後再回到原本的進度。
+
+```c
+void handler (int sig) {
+    // ...
+}
+while (1) {
+    do_task_A();
+    // 收到 signal -> 切出去 handler -> 再切回來
+    do_task_B();
+}
+```
+
+流程大致如下：
+1. Process A 發起信號 X 到 Process B
+2. Kernel 將信號 X 設成 pending 並加入 Process B 的 signal pool
+3. Kernel 檢查 signal pool 中的任何信號能否送到 Process B
+4. 如果有，打斷（interrupt） Process B 並讓其執行對應的 signal handler
+
+Unix 定義了一些預設信號，Core 是指 Terminate + Core Dump， Term 是指僅 Terminate， Ign 是 Ignore：
+```
+       Signal           Standard   Action  Comment
+       ────────────────────────────────────────────────────────────────────────
+       **SIGABRT**      P1990      Core    Abort signal from abort(3)
+       **SIGALRM**      P1990      Term    Timer signal from alarm(2)
+       **SIGBUS**       P2001      Core    Bus error (bad memory access)
+       **SIGCHLD**      P2001      Ign     Child stopped, terminated, or continued
+       **SIGCLD**         -        Ign     A synonym for **SIGCHLD**
+       **SIGCONT**      P1990      Cont    Continue if stopped
+       **SIGEMT**         -        Term    Emulator trap
+       **SIGFPE**       P1990      Core    Erroneous arithmetic operation
+       **SIGHUP**       P1990      Term    Hangup detected on controlling terminal
+                                           or death of controlling process
+       **SIGILL**       P1990      Core    Illegal Instruction
+       **SIGINFO**        -                A synonym for **SIGPWR**
+       **SIGINT**       P1990      Term    Interrupt from keyboard
+       **SIGIO**          -        Term    I/O now possible (4.2BSD)
+       **SIGIOT**         -        Core    IOT trap.  A synonym for **SIGABRT**
+       **SIGKILL**      P1990      Term    Kill signal
+       **SIGLOST**        -        Term    File lock lost (unused)
+       **SIGPIPE**      P1990      Term    Broken pipe: write to pipe with no
+                                           readers; see pipe(7)
+       **SIGPOLL**      P2001      Term    Pollable event (Sys V);
+                                           synonym for **SIGIO**
+       **SIGPROF**      P2001      Term    Profiling timer expired
+       **SIGPWR**         -        Term    Power failure (System V)
+       **SIGQUIT**      P1990      Core    Quit from keyboard
+       **SIGSEGV**      P1990      Core    Invalid memory reference
+       **SIGSTKFLT**      -        Term    Stack fault on coprocessor (unused)
+       **SIGSTOP**      P1990      Stop    Stop process
+       **SIGTSTP**      P1990      Stop    Stop typed at terminal
+       **SIGSYS**       P2001      Core    Bad system call (SVr4);
+                                           see also seccomp(2)
+       **SIGTERM**      P1990      Term    Termination signal
+       **SIGTRAP**      P2001      Core    Trace/breakpoint trap
+       **SIGTTIN**      P1990      Stop    Terminal input for background process
+       **SIGTTOU**      P1990      Stop    Terminal output for background process
+       **SIGUNUSED**      -        Core    Synonymous with **SIGSYS**
+       **SIGURG**       P2001      Ign     Urgent condition on socket (4.2BSD)
+       **SIGUSR1**      P1990      Term    User-defined signal 1
+       **SIGUSR2**      P1990      Term    User-defined signal 2
+       **SIGVTALRM**    P2001      Term    Virtual alarm clock (4.2BSD)
+       **SIGXCPU**      P2001      Core    CPU time limit exceeded (4.2BSD);
+                                           see setrlimit(2)
+       **SIGXFSZ**      P2001      Core    File size limit exceeded (4.2BSD);
+                                           see setrlimit(2)
+       **SIGWINCH**     P2024      Ign     Window resize signal (4.3BSD, Sun)
+```
+
+
+其中 `SIGKILL` 與 `SIGSTOP` 不能被設成 block、ignore 或被 signal handler 捕捉
+- `SIGKILL`：預設終止進程
+- `SIGSTOP`：暫停進程執行，直到收到 `SIGCONT`
+
+---
+```c
+#include <signal.h>  
+// returns the old disposition of the signal signum if OK, SIG_ERR on error  
+typedef void (*sighandler_t) (int); // data type of signal handlers  
+sighandler_t signal(int signum, sighandler_t handler);
+```
+
+---
+```c
+#include <signal.h>  
+// All return: 0 if OK, -1 on error  
+int sigemptyset(sigset_t *set);  
+int sigfillset(sigset_t *set);  
+int sigaddset(sigset_t *set, int signo);  
+int sigdelset(sigset_t *set, int signo);
+```
+
+---
+```c
+#include <signal.h>  
+// Returns 0 if OK, -1 on error  
+int sigprocmask(int how, const sigset_t *set, sigset_t *oset);
+```
+
+```c
+#include <signal.h>  
+// Returns 0 if OK, -1 on error  
+int sigpending(sigset_t *set);
+```
+
+---
+```c
+#include <signal.h>  
+// Returns 0 if OK, -1 on error  
+int kill(pid_t pid, int signo);  
+int raise(int signo);
+```
+
+---
+```c
+#include <unistd.h>  
+unsigned int alarm(unsigned int seconds);
+```
