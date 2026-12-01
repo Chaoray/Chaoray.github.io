@@ -788,16 +788,14 @@ Signal 信號，用來通知一個進程某個事件發生了，進程可以註�
 - Process B 設定不阻擋該信號
 - Process B 設定忽略該信號
 
-> [!INFO] 多個信號的 Race Condition
+> [!NOTE] 多個信號的 Race Condition
 > 如果多個被阻擋的信號同時抵達 Process B，且 Process B 在信號送達後 unblock 這些信號，在 Linux 中只有一個信號會被執行；POSIX.1 則允許信號被多次執行。
 > 如果多個信號同時被**送達**到 Process B，那麼這些信號不一定會按抵達順序執行。
 
 在執行 signal handler 時， Process B 會先保留先前的執行狀態，然後「context switch」到 signal handler，待 handler 執行完後再回到原本的進度。
 
 ```c
-void handler (int sig) {
-    // ...
-}
+void handler (int sig) { /* ... */ }
 while (1) {
     do_task_A();
     // 收到 signal -> 切出去 handler -> 再切回來
@@ -813,52 +811,52 @@ while (1) {
 
 Unix 定義了一些預設信號，Core 是指 Terminate + Core Dump， Term 是指僅 Terminate， Ign 是 Ignore：
 ```
-       Signal           Standard   Action  Comment
-       ────────────────────────────────────────────────────────────────────────
-       **SIGABRT**      P1990      Core    Abort signal from abort(3)
-       **SIGALRM**      P1990      Term    Timer signal from alarm(2)
-       **SIGBUS**       P2001      Core    Bus error (bad memory access)
-       **SIGCHLD**      P2001      Ign     Child stopped, terminated, or continued
-       **SIGCLD**         -        Ign     A synonym for **SIGCHLD**
-       **SIGCONT**      P1990      Cont    Continue if stopped
-       **SIGEMT**         -        Term    Emulator trap
-       **SIGFPE**       P1990      Core    Erroneous arithmetic operation
-       **SIGHUP**       P1990      Term    Hangup detected on controlling terminal
-                                           or death of controlling process
-       **SIGILL**       P1990      Core    Illegal Instruction
-       **SIGINFO**        -                A synonym for **SIGPWR**
-       **SIGINT**       P1990      Term    Interrupt from keyboard
-       **SIGIO**          -        Term    I/O now possible (4.2BSD)
-       **SIGIOT**         -        Core    IOT trap.  A synonym for **SIGABRT**
-       **SIGKILL**      P1990      Term    Kill signal
-       **SIGLOST**        -        Term    File lock lost (unused)
-       **SIGPIPE**      P1990      Term    Broken pipe: write to pipe with no
-                                           readers; see pipe(7)
-       **SIGPOLL**      P2001      Term    Pollable event (Sys V);
-                                           synonym for **SIGIO**
-       **SIGPROF**      P2001      Term    Profiling timer expired
-       **SIGPWR**         -        Term    Power failure (System V)
-       **SIGQUIT**      P1990      Core    Quit from keyboard
-       **SIGSEGV**      P1990      Core    Invalid memory reference
-       **SIGSTKFLT**      -        Term    Stack fault on coprocessor (unused)
-       **SIGSTOP**      P1990      Stop    Stop process
-       **SIGTSTP**      P1990      Stop    Stop typed at terminal
-       **SIGSYS**       P2001      Core    Bad system call (SVr4);
-                                           see also seccomp(2)
-       **SIGTERM**      P1990      Term    Termination signal
-       **SIGTRAP**      P2001      Core    Trace/breakpoint trap
-       **SIGTTIN**      P1990      Stop    Terminal input for background process
-       **SIGTTOU**      P1990      Stop    Terminal output for background process
-       **SIGUNUSED**      -        Core    Synonymous with **SIGSYS**
-       **SIGURG**       P2001      Ign     Urgent condition on socket (4.2BSD)
-       **SIGUSR1**      P1990      Term    User-defined signal 1
-       **SIGUSR2**      P1990      Term    User-defined signal 2
-       **SIGVTALRM**    P2001      Term    Virtual alarm clock (4.2BSD)
-       **SIGXCPU**      P2001      Core    CPU time limit exceeded (4.2BSD);
-                                           see setrlimit(2)
-       **SIGXFSZ**      P2001      Core    File size limit exceeded (4.2BSD);
-                                           see setrlimit(2)
-       **SIGWINCH**     P2024      Ign     Window resize signal (4.3BSD, Sun)
+Signal       Standard   Action  Comment
+────────────────────────────────────────────────────────────────────────
+SIGABRT      P1990      Core    Abort signal from abort(3)
+SIGALRM      P1990      Term    Timer signal from alarm(2)
+SIGBUS       P2001      Core    Bus error (bad memory access)
+SIGCHLD      P2001      Ign     Child stopped, terminated, or continued
+SIGCLD         -        Ign     A synonym for SIGCHLD
+SIGCONT      P1990      Cont    Continue if stopped
+SIGEMT         -        Term    Emulator trap
+SIGFPE       P1990      Core    Erroneous arithmetic operation
+SIGHUP       P1990      Term    Hangup detected on controlling terminal
+                                or death of controlling process
+SIGILL       P1990      Core    Illegal Instruction
+SIGINFO        -                A synonym for SIGPWR
+SIGINT       P1990      Term    Interrupt from keyboard
+SIGIO          -        Term    I/O now possible (4.2BSD)
+SIGIOT         -        Core    IOT trap.  A synonym for SIGABRT
+SIGKILL      P1990      Term    Kill signal
+SIGLOST        -        Term    File lock lost (unused)
+SIGPIPE      P1990      Term    Broken pipe: write to pipe with no
+                                readers; see pipe(7)
+SIGPOLL      P2001      Term    Pollable event (Sys V);
+                                synonym for SIGIO
+SIGPROF      P2001      Term    Profiling timer expired
+SIGPWR         -        Term    Power failure (System V)
+SIGQUIT      P1990      Core    Quit from keyboard
+SIGSEGV      P1990      Core    Invalid memory reference
+SIGSTKFLT      -        Term    Stack fault on coprocessor (unused)
+SIGSTOP      P1990      Stop    Stop process
+SIGTSTP      P1990      Stop    Stop typed at terminal
+SIGSYS       P2001      Core    Bad system call (SVr4);
+                                see also seccomp(2)
+SIGTERM      P1990      Term    Termination signal
+SIGTRAP      P2001      Core    Trace/breakpoint trap
+SIGTTIN      P1990      Stop    Terminal input for background process
+SIGTTOU      P1990      Stop    Terminal output for background process
+SIGUNUSED      -        Core    Synonymous with SIGSYS
+SIGURG       P2001      Ign     Urgent condition on socket (4.2BSD)
+SIGUSR1      P1990      Term    User-defined signal 1
+SIGUSR2      P1990      Term    User-defined signal 2
+SIGVTALRM    P2001      Term    Virtual alarm clock (4.2BSD)
+SIGXCPU      P2001      Core    CPU time limit exceeded (4.2BSD);
+                                see setrlimit(2)
+SIGXFSZ      P2001      Core    File size limit exceeded (4.2BSD);
+                                see setrlimit(2)
+SIGWINCH     P2024      Ign     Window resize signal (4.3BSD, Sun)
 ```
 
 
@@ -867,46 +865,249 @@ Unix 定義了一些預設信號，Core 是指 Terminate + Core Dump， Term 是
 - `SIGSTOP`：暫停進程執行，直到收到 `SIGCONT`
 
 ---
+
 ```c
 #include <signal.h>  
 // returns the old disposition of the signal signum if OK, SIG_ERR on error  
 typedef void (*sighandler_t) (int); // data type of signal handlers  
 sighandler_t signal(int signum, sighandler_t handler);
 ```
+用來改變指定 `signum` 信號的 `handler`。
+`handler` 的值除了是函式指標，還可以是 `SIG_IGN` 與 `SIG_DFL`。注意如果更改 `SIGKILL` 或 `SIGSTOP` 的設定，`signal()` 會回傳 `SIG_ERR`。
 
----
+如果要指定除了預設信號以外的信號，可以使用 `SIGUSR1` 與 `SIGUSR2`，此外 `SIGRTMIN` 到 `SIGRTMAX` 之間的號碼也可以使用。
+
+在 `fork` 後，設定的 handler 會繼承給子進程。
+
+舉例：
 ```c
-#include <signal.h>  
-// All return: 0 if OK, -1 on error  
-int sigemptyset(sigset_t *set);  
-int sigfillset(sigset_t *set);  
-int sigaddset(sigset_t *set, int signo);  
-int sigdelset(sigset_t *set, int signo);
+void sig_usr(int signo) { printf("received signal: %d\n", signo); }
+int main() {
+    printf("pid = %d\n", getpid());
+	if (signal(SIGUSR1, sig_usr) == SIG_ERR)
+	    perror("signal(SIGUSR1)");
+	if (signal(SIGUSR2, sig_usr) == SIG_ERR)
+	    perror("signal(SIGUSR2)");
+	while (1) pause();
+}
+```
+輸出：
+```
+pid = 27399
+// kill -USR1 27399 on another terminal
+received signal: 10
 ```
 
+```c
+#include <unistd.h>
+// returns -1 and set errno to EINTR on signal handled.
+int pause(void);
+```
+`pause()` 讓進程暫停，直至接收到處理行為不是 `SIG_IGN` 的信號，例如 `SIGKILL`。當信號被處理時回傳 `-1` 並將 `errno` 設為 `EINTR`。
+
 ---
+
+```c
+#include <signal.h>
+typedef struct {
+    unsigned long sig[_NSIG_WORDS];
+} sigset_t;
+// All return: 0 if OK, -1 on error
+int sigemptyset(sigset_t *set);
+int sigfillset(sigset_t *set);
+int sigaddset(sigset_t *set, int signo);
+int sigdelset(sigset_t *set, int signo);
+int sigismember(const sigset_t *set, int signo);
+```
+
+`sigset_t` 是一個用來表示多個信號集合的型別。 Unix 提供了四個函式來操作 `sigset_t`，分別可以：清空、填滿集合，將指定的信號加入集合，檢查信號是否在集合中。
+
+---
+
 ```c
 #include <signal.h>  
 // Returns 0 if OK, -1 on error  
 int sigprocmask(int how, const sigset_t *set, sigset_t *oset);
 ```
+前面提到進程可以決定要不要阻擋某個信號，而 `sigprocmask` 就是用來設定該行為的。
+`how` 可以是以下多個值：
+- `SIG_BLOCK`：將 `set` 中設定的信號加入阻擋集合。
+- `SIG_UNBLOCK`：將 `set` 中設定的信號從阻擋集合中移除。
+- `SIG_SETMASK`：將阻擋集合替換維 `set`。
+
+若 `set` 是 `NULL` 則不做任何事，`oset` 用來儲存更改前的集合。因此可以將 `set` 設為 `NULL`，`oset` 指向一個空的 `sigset_t` ，來取得目前設定阻擋的集合。
+`sigprocmask` 將集合更改完後，若有任何信號被 unblock 了，那在 `sigprocmask` 回傳前至少會處理一個 pending 信號。
+`sigprocmask` 在 `fork` 後會繼承給子進程。
 
 ```c
 #include <signal.h>  
 // Returns 0 if OK, -1 on error  
 int sigpending(sigset_t *set);
 ```
+`sigpending` 用來得知有哪些信號正在 pending，只有在 `set` 指到非法記憶體位址才會回傳 `-1`，注意**在 `fork` 後 pending 的信號會被清空**。
 
 ---
+
 ```c
 #include <signal.h>  
 // Returns 0 if OK, -1 on error  
 int kill(pid_t pid, int signo);  
 int raise(int signo);
 ```
+`kill` 用來發送信號給別人，`raise` 用來發送信號給自己。`kill` 需要滿足發送方的 Real/Effective UID 其一對上接收方的 Real/Effective UID。
+
+`kill` 的 `pid` 參數會影響發送給誰，類似 `waitpid`：
+- `pid > 0` ：發給指定 `pid`
+- `pid == 0`：發給跟目前進程擁有相同 PGID 的進程（`pid=0,1,2` 除外）
+- `pid < 0`：發給 `PGID = |pid|` 的進程
+- `pid == -1`：發給所有進程
+
+如果發送的 `signo == 0`，如果指定的進程不存在，那 `kill` 回傳 `-1` 並把 `errno` 設成 `ESRCH`。因此可以用 `kill` 來測試進程存不存在，只是可能在 `kill` 回傳時進程就存在了，所以沒什麼用。
+
+> [!NOTE] PGID
+> `PGID` 是作業系統用來將多個相關行程綁定成一個群組的編號，主要用於工作控制與批次發送訊號。可以用 `getpgrp()` 取得目前進程的 `PGID`，通常用該組別第一個進程的 `pid` 當作整個組的 `PGID`，`setpgid(pid, pgid)` 可將進程加入某個群組。
 
 ---
+
 ```c
 #include <unistd.h>  
 unsigned int alarm(unsigned int seconds);
 ```
+
+一個比較特殊的發送信號方式，`alarm` 可以設定在 `seconds` 秒後發送 `SIGALRM` 給自己，如果之前已經有呼叫過 `alarm` 且那次倒數還沒結束，新的 `alarm` 會覆蓋秒數並從頭開始數。因此，可以用 `alarm(0)` 來取消之前註冊的倒數計時。
+
+`alarm` 的倒計時並不準確，而且不能等待 0.5 秒，如果要精確到毫秒或以下要用 `timer_create()` / `timer_settime()`。
+如果先前沒有尚未結束的倒計時，`alarm` 會回傳 `0` ，否則回傳之前倒計時剩下的秒數。
+
+這樣看來 `alarm` 很沒用限制還一堆，但可以用 `alarm` 讓 Blocking IO 超時中斷：
+```c
+char buf[100];
+void handler(int signo) {}
+int main() {
+    if (signal(SIGALRM, handler) == SIGERR) return perror("signal"), errno;
+    alarm(5);
+    int ret = read(STDIN_FILENO, buf, sizeof(buf));
+    if (errno == EINTR) {
+        printf("Intput not found in 5 seconds.\n");
+    } else if (ret > 0) {
+        alarm(0);
+        printf("Entered: %s\n", buf);
+    } else {
+        perror("read");
+    }
+}
+```
+
+當 `read` 還沒讀到輸入且已經等待 5 秒時，`alarm` 會發起 `SIGALRM` 給自己，接著 `read` 會被 `SIGALRM` 打斷，回傳 `-1` 並設定 `errno=EINTR` 。
+
+輸出：
+```
+Intput not found in 5 seconds.
+```
+
+不過 Linux 中，`signal` 會預設給信號加上 `SA_RESTART` 旗標，讓 `read` 即使受到信號打斷，還是會重起 `read`，導致過了 5 秒程式還沒停下來。所以應該用 `sigaction` 設定信號並把 `SA_RESTART` 拔掉。
+
+--- 
+
+```c
+#include <signal.h>
+struct sigaction {
+    void       (*sa_handler)(int);
+    void       (*sa_sigaction)(int, siginfo_t *, void *);
+    sigset_t   sa_mask;
+    int        sa_flags;
+};
+// Returns 0 if OK, -1 on error
+int sigaction(int signo, const struct sigaction *act, struct sigaction *oact);
+```
+
+`sigaction` 是 `signal` 的進階版本。早期在 BSD 與 System V 上，`signal` 有不同的實作方式，導致可移植性很差，所以才加入了 `sigaction`，讓使用者能夠明確控制 `signal` 的行為。實際上， Linux 也在手冊中寫到這點：
+>  **WARNING**: the behavior of **`signal()`** varies across UNIX versions, and has also varied historically across different versions of Linux.  **Avoid its use**: use **`sigaction(2)`** instead.
+
+`signo` 指定了要設定的信號，`act` 給定了新的信號處理行為，`oact` 則被用來儲存舊的信號處理行為。
+
+`struct sigaction` 的各欄位：
+- 一般情況使用 `sa_handler`，可指定函式指標、`SIG_IGN` 或 `SIG_DFL`。
+- 若在 `sa_flags` 中加入 `SA_SIGINFO`，系統則會改呼叫 `sa_sigaction`，透過 `siginfo_t*` 取得發送者的 PID、UID 或實時訊號夾帶的資料。
+- `sa_mask` 指定在執行此 handler 的過程中，**暫時阻塞**哪些其他訊號（避免 handler 執行到一半又被別的訊號打斷，造成 Race Condition）。正在觸發的訊號本身，在 handler 執行期間預設就會自動被阻塞（除非設定 `SA_NODEFER`）。
+
+`sa_flags`（行為控制旗標的 bitmask）：
+
+| 常用旗標               | **作用說明**                                                      |
+| ------------------ | ------------------------------------------------------------- |
+| **`SA_RESTART`**   | 若系統呼叫（如 `read`、`write`、`wait`）被此訊號中斷，在 handler 執行完後自動重啟該系統呼叫。 |
+| **`SA_SIGINFO`**   | 改用三個參數的 `sa_sigaction`。                                       |
+| **`SA_NODEFER`**   | 該訊號觸發自己的 handler 時，不要自動阻塞該信號本身。                               |
+| **`SA_NOCLDSTOP`** | 僅用於 `SIGCHLD`：子行程暫停（`SIGSTOP`）或恢復（`SIGCONT`）時不發送通知，只在終止時發送。   |
+| **`SA_NOCLDWAIT`** | 僅用於 `SIGCHLD`：子行程終止時自動回收資源，不產生殭屍行程（Zombie）。                   |
+| **`SA_RESETHAND`** | 一次性觸發：handler 執行完一次後，自動將該訊號恢復為 `SIG_DFL` 預設動作。                |
+
+比較特殊的 `sa_sigaction` 可以獲得更多資訊：
+```c
+void handler(int sig, siginfo_t *info, void *ucontext);
+```
+
+```c
+struct siginfo {
+    int si_signo; /* signal number */
+    int si_errno; /* if nonzero, errno value from errno.h */
+    int si_code; /* additional info (depends on signal) */
+    pid_t si_pid; /* sending process ID */
+    uid_t si_uid; /* sending process real user ID */
+    void *si_addr; /* address that caused the fault */
+    int si_status; /* exit value or signal number */
+    union sigval si_value; /* application-specific value */
+    /* possibly other fields also */
+};
+```
+
+- `si_signo`：接收到的信號代碼，同 `sig` 參數。
+- `si_errno`：若為非零值，代表與此訊號相關聯的錯誤碼。
+- `si_code` 說明訊號的來源或觸發原因，比較常見的值有：
+	- `SI_USER`：由使用者行程透過 `kill()` 或 `raise()` 發送。
+	- `SI_QUEUE`：透過 `sigqueue()` 發送的即時訊號（帶有自訂資料）。
+	- `SI_TIMER`：由 POSIX 計時器（`timer_settime()`）觸發。
+	- `SI_KERNEL`：由系統核心直接發送。
+
+大部分信號都會設定 `si_signo` 、`si_errno`、`si_code` 這三個欄位，其他信號會包含其他資訊，例如：
+- 當 `si_code` 為 `SI_USER` 或 `SI_QUEUE` 時設定：
+	- **`si_pid`** ：發送訊號的行程 PID。
+	- **`si_uid`** ：發送訊號的行程實際使用者 ID（Real UID）。
+	- **`si_value`**：透過 `sigqueue()` 夾帶的自訂資料，包含整數 `si_value.sival_int` 或指標 `si_value.sival_ptr`。
+- 當子行程終止、暫停或恢復執行時設定：
+	- **`si_pid`**：狀態改變的子行程 PID。
+	- **`si_uid`** ：子行程的 Real UID。
+	- **`si_status`**：子行程的 Exit Code 或導致它終止的訊號編號。
+	- **`si_utime` / `si_stime`** ：該子行程消耗的 User CPU 與 System CPU 時間。
+- 當程式崩潰、存取無效記憶體或算術錯誤時設定：
+	- **`si_addr`**：對於 `SIGSEGV`或 `SIGBUS`，`si_addr` 指向發生錯誤的**記憶體位址**。對於 `SIGILL`或 `SIGFPE`，則指向發生錯誤的**指令位址**。
+
+#### Reentrant Functions
+
+由於信號能在任一時間抵達，因此也能在信號 A 的 signal handler 執行過程中，信號 B 抵達並打斷當前信號 A。或者，在函式 Func 執行過程中，信號抵達且 signal handler 再次呼叫該函式 Func。
+
+能夠在被打斷後再次呼叫，卻不會造成奇怪現象的函式，就叫做 Reentrant Functions。
+
+Non-reentrant 的例子：
+```c
+char* strtoupper(char* str) {
+    static char buffer[MAX_SIZE];
+    for (int i = 0; str[i]; i++)
+        buffer[i] = toupper(str[i]);
+    buffer[index] = '\0';
+    return buffer;
+}
+```
+
+當 `strtoupper` 執行時，會把字串處理結果複製到本地的 `buffer` 中，如果此時某個信號打斷並再次呼叫 `strtoupper` ，裡面的 `buffer` 會被新的字串結果覆蓋掉，所以 `strtoupper` 不是 reentrant。
+
+其他 Non-reentrant 的例子包含：`malloc`、`free`、`printf`、`strtok` 等等。`malloc`/`free` 在請求記憶體時會加鎖，如果加完鎖的同時，又再次請求記憶體會造成死鎖。`printf` 在寫入 C library buffer 時也會加鎖，因此會產生與 `malloc`/`free` 相同現象。`strtok` 則是會回傳本地的靜態變數指標。
+
+要保證某個函式是 Reentrant ，必須符合：
+1. 不使用任何全域變數或本地靜態變數
+2. 不回傳指向本地靜態變數的指標
+3. 不呼叫任何 Non-reentrant Functions
+4. 對於使用 `malloc` 的 handler 要預先配置記憶體
+
+Unix 有舉出 Reentrant System Calls：
+![](reentrant.png)
