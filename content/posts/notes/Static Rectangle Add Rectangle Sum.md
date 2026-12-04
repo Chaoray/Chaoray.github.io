@@ -42,7 +42,7 @@ S(X, Y) &= \sum_{i=0}^X \sum_{j=0}^Y A[i][j] \\
 \end{align*}
 $$
 
-每個 $D[x][y]$ 都會被算進 $A[i][j]$ 中，其中 $i, j$ 滿足 $0 \le i \le x$ 與 $0 \le j \le y$。換句話說，每個 $i, j$ 滿足 $i \ge x$ 與 $j \ge y$ 都會算過一遍 $D[x][y]$。
+每個 $D[x][y]$ 都會被算進 $A[i][j]$ 中，其中 $x, y$ 滿足 $0 \le x \le i$ 與 $0 \le y \le j$。換句話說，每個 $i, j$ 滿足 $i \ge x$ 與 $j \ge y$ 都會算過一遍 $D[x][y]$。
 
 因此可以把 $S(X,Y)$ 改寫成：
 $$
