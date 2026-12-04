@@ -1071,16 +1071,16 @@ struct siginfo {
 
 大部分信號都會設定 `si_signo` 、`si_errno`、`si_code` 這三個欄位，其他信號會包含其他資訊，例如：
 - 當 `si_code` 為 `SI_USER` 或 `SI_QUEUE` 時設定：
-	- **`si_pid`** ：發送訊號的行程 PID。
-	- **`si_uid`** ：發送訊號的行程實際使用者 ID（Real UID）。
-	- **`si_value`**：透過 `sigqueue()` 夾帶的自訂資料，包含整數 `si_value.sival_int` 或指標 `si_value.sival_ptr`。
+	- `si_pid` ：發送訊號的行程 PID。
+	- `si_uid` ：發送訊號的行程實際使用者 ID（Real UID）。
+	- `si_value`：透過 `sigqueue()` 夾帶的自訂資料，包含整數 `si_value.sival_int` 或指標 `si_value.sival_ptr`。
 - 當子行程終止、暫停或恢復執行時設定：
-	- **`si_pid`**：狀態改變的子行程 PID。
-	- **`si_uid`** ：子行程的 Real UID。
-	- **`si_status`**：子行程的 Exit Code 或導致它終止的訊號編號。
-	- **`si_utime` / `si_stime`** ：該子行程消耗的 User CPU 與 System CPU 時間。
+	- `si_pid`：狀態改變的子行程 PID。
+	- `si_uid` ：子行程的 Real UID。
+	- `si_status`：子行程的 Exit Code 或導致它終止的訊號編號。
+	- `si_utime` / `si_stime` ：該子行程消耗的 User CPU 與 System CPU 時間。
 - 當程式崩潰、存取無效記憶體或算術錯誤時設定：
-	- **`si_addr`**：對於 `SIGSEGV`或 `SIGBUS`，`si_addr` 指向發生錯誤的**記憶體位址**。對於 `SIGILL`或 `SIGFPE`，則指向發生錯誤的**指令位址**。
+	- `si_addr`：對於 `SIGSEGV`或 `SIGBUS`，`si_addr` 指向發生錯誤的**記憶體位址**。對於 `SIGILL`或 `SIGFPE`，則指向發生錯誤的**指令位址**。
 
 #### Reentrant Functions
 
@@ -1111,3 +1111,9 @@ char* strtoupper(char* str) {
 
 Unix 有舉出 Reentrant System Calls：
 ![](reentrant.png)
+
+## Nonlocal Jumps
+
+
+
+## Thread
