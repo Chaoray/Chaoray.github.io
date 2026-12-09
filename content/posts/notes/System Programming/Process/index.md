@@ -463,7 +463,7 @@ Inter-Process Communication（簡稱 IPC），是用來專門給多個進程間�
 - Streams
 
 ---
-### Pipe & FIFO
+### Pipe
 
 ```c
 #include <unistd.h>
@@ -550,6 +550,7 @@ void write_data(const void *data, size_t len) {
 ```
 
 --- 
+### FIFO
 
 FIFO 其實就是有路徑的 Pipes（Named Pipes），與 Pipe 不同的是，FIFO 可以透過路徑存取：
 ```c
@@ -865,6 +866,7 @@ SIGWINCH     P2024      Ign     Window resize signal (4.3BSD, Sun)
 - `SIGSTOP`：暫停進程執行，直到收到 `SIGCONT`
 
 ---
+#### `signal(2)`
 
 ```c
 #include <signal.h>  
@@ -898,14 +900,8 @@ pid = 27399
 received signal: 10
 ```
 
-```c
-#include <unistd.h>
-// returns -1 and set errno to EINTR on signal handled.
-int pause(void);
-```
-`pause()` 讓進程暫停，直至接收到處理行為不是 `SIG_IGN` 的信號，例如 `SIGKILL`。當信號被處理時回傳 `-1` 並將 `errno` 設為 `EINTR`。
-
 ---
+#### `sigset(3)`、`sigprocmask(2)`
 
 ```c
 #include <signal.h>
@@ -939,6 +935,8 @@ int sigprocmask(int how, const sigset_t *set, sigset_t *oset);
 `sigprocmask` 將集合更改完後，若有任何信號被 unblock 了，那在 `sigprocmask` 回傳前至少會處理一個 pending 信號。
 `sigprocmask` 在 `fork` 後會繼承給子進程。
 
+---
+
 ```c
 #include <signal.h>  
 // Returns 0 if OK, -1 on error  
@@ -947,15 +945,98 @@ int sigpending(sigset_t *set);
 `sigpending` 用來得知有哪些信號正在 pending，只有在 `set` 指到非法記憶體位址才會回傳 `-1`，注意**在 `fork` 後 pending 的信號會被清空**。
 
 ---
+#### `sigsuspend`、`pause`、`sleep`
 
 ```c
-#include <signal.h>  
+#include <unistd.h>
+// returns -1 and set errno to EINTR on signal handled.
+int pause(void);
+unsigned sleep(unsigned seconds);
+```
+`pause` 讓進程暫停，直至接收到處理行為不是 `SIG_IGN` 的信號，例如 `SIGKILL`。當信號被處理時回傳 `-1` 並將 `errno` 設為 `EINTR`。
+`sleep` 暫停程式直到 `seconds` 倒計時結束，或者某個不是 `SIG_IGN` 的信號抵達。如果信號在倒計時結束前抵達，則回傳剩餘的秒數。
+
+---
+
+```c
+#include <signal.h>
+// Returns −1 with errno set to EINTR (If it returns to the caller)
+int sigsuspend(const sigset_t *sigmask);
+```
+`sigsuspend` 會將 `sigprocmask` 與 `pause` 合成一個原子操作。當 `sigsuspend` 接收到一個信號並處理完後，會恢復成 `sigsuspend` 執行前的 signal mask。
+
+將 `sigsuspend` 展開約等於：
+```c
+sigset_t old, new; // new is a parameter
+sigprocmask(SIG_SETMASK, &new, &old);  // these two
+pause();                               // are bond together
+sigprocmask(SIG_SETMASK, &old, NULL);
+```
+
+為什麼需要 `sigsuspend`？如果直接執行上方的程式碼，當我們用 `sigprocmask` 解鎖部份 signal 後，在 `pause` 之前可能會有其他 signal 抵達並被處理，此時再呼叫 `pause` 就不是我們想要的行為了。
+
+舉例來說，如果我們要等待某個特定的信號（如 `SIGINT`），可以這樣寫：
+```c
+sigset_t wait, old;
+sigfillset(&wait);
+sigdelset(&wait, SIGINT);
+sigprocmask(SIG_SETMASK, &wait, &old);
+pause();
+sigprocmask(SIG_SETMASK, &old, NULL);
+```
+
+但這樣有 Race Condition，當第一個 `sigprocmask` 執行完後，在 `pause` 執行前 `SIGINT` 可能抵達並被處理，接著 `pause` 才暫停程式，導致程式卡死。
+用 `sigsuspend` 就可以避免這樣的問題：
+```c
+sigset_t wait;
+sigfillset(&wait);
+sigdelset(&wait, SIGINT);
+sigsuspend(&wait);
+```
+
+實務上會再搭配一次 `sigprocmask` 來防止訊號在 `sigsuspend` 之前就抵達：
+```c
+bool event_ready = false;
+void handler(int signo) {
+     event_ready = true;
+}
+int main() {
+     signal(SIGINT, handler);
+     
+     sigset_t block, wait, old;
+     sigemptyset(&block);
+     sigaddset(&block, SIGINT);
+     sigprocmask(SIG_BLOCK, &block, &old); // 先封鎖 SIGINT
+     
+     sigfillset(&wait);
+     sigdelset(&wait, SIGINT);
+     
+     while (!event_ready) {
+         sigsuspend(&wait); // 只開放 SIGINT
+     }
+     
+     sigprocmask(SIG_SETMASK, &old, NULL); // 恢復之前的 mask
+}
+```
+
+---
+#### `kill(2)`、`raise(3)`、`abort(3)`
+
+```c
+#include <signal.h>
 // Returns 0 if OK, -1 on error  
 int kill(pid_t pid, int signo);  
-int raise(int signo);
-```
-`kill` 用來發送信號給別人，`raise` 用來發送信號給自己。`kill` 需要滿足發送方的 Real/Effective UID 其一對上接收方的 Real/Effective UID。
 
+#include <stdlib.h>
+// Returns 0 if OK, -1 on error  
+int raise(int signo);
+void abort(void);
+```
+`kill` 用來發送信號給別人。
+`raise` 用來發送信號給自己。
+`abort` 會解鎖 `SIGABRT` 並發送 `SIGABRT` 給自己，用來象徵程式異常終止。如果 `SIGABRT` 被設定忽略，或是被 handler 捕捉，`abort` 仍會終止進程（先把 `SIGABRT` 設成 `SIG_DFL`，然後再次發起）。
+
+`kill` 需要滿足發送方的 Real/Effective UID 其一對上接收方的 Real/Effective UID。
 `kill` 的 `pid` 參數會影響發送給誰，類似 `waitpid`：
 - `pid > 0` ：發給指定 `pid`
 - `pid == 0`：發給跟目前進程擁有相同 PGID 的進程（`pid=0,1,2` 除外）
@@ -968,6 +1049,7 @@ int raise(int signo);
 > `PGID` 是作業系統用來將多個相關行程綁定成一個群組的編號，主要用於工作控制與批次發送訊號。可以用 `getpgrp()` 取得目前進程的 `PGID`，通常用該組別第一個進程的 `pid` 當作整個組的 `PGID`，`setpgid(pid, pgid)` 可將進程加入某個群組。
 
 ---
+#### `alarm(2)`
 
 ```c
 #include <unistd.h>  
@@ -1008,6 +1090,7 @@ Intput not found in 5 seconds.
 不過 Linux 中，`signal` 會預設給信號加上 `SA_RESTART` 旗標，讓 `read` 即使受到信號打斷，還是會重起 `read`，導致過了 5 秒程式還沒停下來。所以應該用 `sigaction` 設定信號並把 `SA_RESTART` 拔掉。
 
 --- 
+#### `sigaction(2)`
 
 ```c
 #include <signal.h>
@@ -1041,6 +1124,9 @@ int sigaction(int signo, const struct sigaction *act, struct sigaction *oact);
 | **`SA_NOCLDSTOP`** | 僅用於 `SIGCHLD`：子行程暫停（`SIGSTOP`）或恢復（`SIGCONT`）時不發送通知，只在終止時發送。   |
 | **`SA_NOCLDWAIT`** | 僅用於 `SIGCHLD`：子行程終止時自動回收資源，不產生殭屍行程（Zombie）。                   |
 | **`SA_RESETHAND`** | 一次性觸發：handler 執行完一次後，自動將該訊號恢復為 `SIG_DFL` 預設動作。                |
+> [!NOTE] `SA_NODEFER`
+> 預設情況下，進入 Handler 的瞬間，系統會自動將該訊號加入訊號遮罩中暫時封鎖，防止 Handler 執行到一半又被同一個訊號打斷，直到 Handler 執行結束時才把訊號遮罩還原，重新允許接收該訊號。不論用 `signal` 或是 `sigaction` 設定 Handler 都會執行該動作，除非在 `sigaction` 中指定 `SA_NODEFER` 旗標。
+> 傳統 System V 或較舊的 Unix 版本中，`signal` 設定 handler 時，系統進入 handler 後會將該信號的處理行為設成 `SIG_DFL`，所以需要在 `signal` 中再次設定 handler，但如果趕在再次設定 handler 之前就接收到另一個信號，那新的信號會被 `SIG_DFL` 處理，因此之前的信號設計是不可依賴的（unreliable）。
 
 比較特殊的 `sa_sigaction` 可以獲得更多資訊：
 ```c
@@ -1112,8 +1198,212 @@ char* strtoupper(char* str) {
 Unix 有舉出 Reentrant System Calls：
 ![](reentrant.png)
 
+---
 ## Nonlocal Jumps
 
+一般的 `goto` 只能在同一個函式內使用，如果想要從一個函式跳到另一個函式去，或者從發生錯誤要從深層遞迴呼叫中跳出，就需要用到 Nonlocal Jumps。
 
+這些跳轉具體來說是改變 Frame Pointer 指向 Call Stack 上的位置，回想一下 Memory Layout：
+![](process-memory-layout.png)
 
+其中的 Stack 除了儲存區域變數以外，還包含了每次函式呼叫傳入的參數、函式的區域變數、函式的 Return Address 等等，這些關於一次函式呼叫的資訊構成了一個 Stack Frame，而 Frame Pointer 則告訴 CPU 該看哪個 Stack Frame，來得知目前執行函式所要用到的東西。
+
+舉例來說，如果 `main()` 呼叫 `foo()` ，`foo()` 再呼叫 `bar()` ：
+```cpp
+int bar(int z) {
+    char buf[16];
+    buf[z] = z;
+    putc(buf[z]);
+    return z + 3;
+}
+
+int foo(int x) {
+    int y = 2;
+    return bar(x + y);
+}
+
+int main() {
+	int x = 10;
+	foo(x);
+}
+```
+
+就會在 `main()` 的 Stack Frame 再疊上 `foo()` 的 Stack Frame，並在 `foo()` 的 Stack Frame 再疊上 `bar()` 的：
+```
+HIGH MEMORY ADDRESS (Stack Bottom)
+            ┌─────────────────────────────────────────────┐ 0x7FFF_F060
+            │  OS / Runtime Return Context                │
+            ├─────────────────────────────────────────────┤
+            │  main() Local Variables                     │
+  Frame 1   │  (e.g., int x = 10;)                        │
+  main()    ├─────────────────────────────────────────────┤
+            │  Arguments passed to foo()                  │
+            ╞═════════════════════════════════════════════╡ 0x7FFF_F040
+            │  Return Address (back to main)              │
+            ├─────────────────────────────────────────────┤
+            │  Saved Frame Pointer (points to main's FP)  │ ◄──┐
+  Frame 2   ├─────────────────────────────────────────────┤    │
+  foo()     │  foo() Local Variables                      │    │ (Chained
+            │  (e.g., int y = 2;)                         │    │  Back-link)
+            ├─────────────────────────────────────────────┤    │
+            │  Arguments passed to bar()                  │    │
+            ╞═════════════════════════════════════════════╡ 0x7FFF_F020
+            │  Return Address (back to foo)               │    │
+            ├─────────────────────────────────────────────┤    │
+            │  Saved Frame Pointer (points to foo's FP) ──┼────┘
+  Frame 3   ├─────────────────────────────────────────────┤ ◄── Frame Pointer
+  bar()     │  bar() Local Variables                      │
+  (Active)  │  (e.g., char buf[16];)                      │
+            ├─────────────────────────────────────────────┤
+            │  Saved Registers / Alignment Padding        │
+            └─────────────────────────────────────────────┘ ◄── Stack Pointer
+            ┆                                             ┆
+            ┆       Unused / Free Stack Space             ┆
+            ┆       (Grows downwards on next Push)        ┆
+            ▼                                             ▼
+LOW MEMORY ADDRESS (Growth Direction)
+```
+由於 Stack 是從高位指向低位，所以實際是下長的。與 Frame Pointer 不同，Stack Pointer 指向 Stack 的頂端。
+
+在函式 return 時，Stack Frame 會被釋放，並讀取 Stack Frame 中的 Return Address 跳回到呼叫該函式的函式。以前面例子來看， `bar()` 結束後釋放 Stack Frame 並回到 `foo()`，`foo()` 再 return 回到 `main()`。
+
+---
+### `setjmp/longjmp`
+
+Nonlocal Jumps 主要靠兩個函式實現：
+```c
+#include <setjmp.h>
+int setjmp(jmp_buf env);
+void longjmp(jmp_buf env, int val);
+```
+
+`setjmp` 負責儲存目前執行環境資訊，`longjmp` 則讓程式回到 `setjmp` 儲存的環境。
+
+在 `setjmp` 設定環境時，會回傳 `0`。當呼叫 `longjmp(env, val)` 回到 `env` 儲存的環境時，則會回傳 `val` 讓使用者分辨是 `setjmp` 設定環境了，還是從 `longjmp` 回來的。
+
+可以用 `fork` 的概念來思考，呼叫 `fork` 時，在父進程中 `fork` 回傳 pid，而在子進程中 `fork` 回傳 0。與 `fork` 一樣，`longjmp` 跳轉回去時也是從 `setjmp` 的回傳值開始執行。
+
+舉例：
+```c
+jmp_buf env;
+if (setjmp(env) == 0) {
+    // first setup the environment
+} else {
+    // back from longjmp
+}
+...
+longjmp(env, 1);
+```
+
+如果 `longjmp` 傳入 `val=0`，那系統會自動改為 1 防止混淆。
+
+那 `jmp_buf` 具體來說儲存了什麼東西？因為 `jmp_buf` 會跟隨作業系統改變，但大致上儲存：
+- Program Counter：用來回到 `setjmp` 執行的機器碼位置
+- Stack and Frame Pointers：用來恢復到 `setjmp` 所在的函式的 Stack Frame
+- Registers：**有可能**用來恢復到 `setjmp` 執行時的暫存器狀態
+
+因為可以由很多地方跳回到 `setjmp`，所以需要依靠 `longjmp` 傳入的 `val` 值來判斷是從哪裡跳回來的，或者期望在跳回來後做什麼事。
+
+舉例：
+```cpp
+jmp_buf env;
+int ret = setjmp(env);
+if (ret == 0) {
+	// jmp setup
+} else if (ret == 1) {
+    // task 1...
+} else if (ret == 2) {
+    // task 2...
+}
+...
+longjmp(env, 1);
+...
+longjmp(env, 2);
+```
+
+注意使用 `longjmp` 跳回去時，因為**有可能**恢復 Stack Frame 以及 Registers，所以 Local Variables （或叫 Automatic Variables）**有可能**會被恢復到 `setjmp` 時的數值，但 Global/Static/Volatile Variables 不會恢復，之所以說「有可能」，主要取決於系統的實作。
+
+> [!NOTE] `volatile` keyword
+> `volatile` 關鍵字告訴編譯器要將該變數存在記憶體中，禁止將該變數放入暫存器提升存取速度。
+
+舉例：
+```cpp
+int x = 10;
+jmp_buf env;
+int main() {
+	static int y = 20;
+    volatile int z = 30;
+    int a = 1, b = 2, c = 3;
+    if (setjmp(env) == 0) {
+	    x = -10, y = -20, z = -30;
+        a = 3, b = 4, c = 5;
+	    longjmp(env, 1);
+    } else {
+        printf("(%d, %d, %d)\n", x, y, z);
+        printf("(%d, %d, %d)\n", a, b, c);
+    }
+}
+```
+輸出（開 `-O2` ）：
+```
+(-10, -20, -30)
+(1, 2, 3)
+```
+
+開了 `-O2` 之後，編譯器會優化並把區域變數放到暫存器中，所以 `a, b, c` 會被還原到 `setjmp` 時的狀態，Global/Static/Volatile 變數不會被恢復。
+
+Nonlocal Jumps 還有一些限制，當要跳轉回去的 Stack Frame 不存在時，該次跳轉行為是 Undefined Behavior，舉例來說：
+```c
+jmp_buf env;
+void P1() { P2(); P3(); }
+void P2() { setjmp(env); }
+void P3() { longjmp(env, 1); }
+```
+
+P2 設定完後就返回到 P1，此時 P2 的 Stack Frame 已經被釋放了，P3 執行 `longjmp` 後跳往一個不存在的 Stack Frame，這是未定義行為。
+
+```
+Stack: P1
+       ^
+Stack: P1 P2  // setjmp
+          ^
+Stack: P1 P3  // longjmp
+           ^  // where to jump?
+```
+
+### `sigsetjmp/siglongjmp`
+
+回想一下在進入 Handler 時，系統會自動將接收到的信號加入信號遮罩，避免在執行 Handler 時被同個信號打斷，並在 Handler return 時將該信號移出遮罩。
+
+如果在 Handler 中跳回 `main` 之類的其他函式，那信號會永遠不被移出遮罩，該信號後續不會被處理：
+```c
+jmp_buf env;
+void handler(int signo) {
+    longjmp(env, 1);
+}
+int main() {
+    signal(SIGINT, handler);
+    if (setjmp(env) == 0) {
+        raise(SIGINT);
+    } else {
+        raise(SIGINT); // blocked
+    }
+}
+```
+
+因此我們需要一種機制，可以在跳回去時恢復遮罩。
+
+```c
+#include <setjmp.h>
+// Returns: 0 if called directly, nonzero if returning from a call to siglongjmp
+int sigsetjmp(sigjmp_buf env, int savemask);
+void siglongjmp(sigjmp_buf env, int val);
+```
+
+兩者功能跟 `setjmp/longjmp` 相同，在 `sigsetjmp` 時可以傳入非 0 值，表示要儲存當下的 signal mask，之後 `siglongjmp` 回去就會恢復 mask。
+
+換言之 `savemask` 是一個 bool 值。
+
+---
 ## Thread
+
