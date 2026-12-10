@@ -901,7 +901,7 @@ received signal: 10
 ```
 
 ---
-#### `sigset(3)`、`sigprocmask(2)`
+#### `sigset(3)`、`sigprocmask(2)`、`sigpending(2)`
 
 ```c
 #include <signal.h>
@@ -942,7 +942,7 @@ int sigprocmask(int how, const sigset_t *set, sigset_t *oset);
 // Returns 0 if OK, -1 on error  
 int sigpending(sigset_t *set);
 ```
-`sigpending` 用來得知有哪些信號正在 pending，只有在 `set` 指到非法記憶體位址才會回傳 `-1`，注意**在 `fork` 後 pending 的信號會被清空**。
+`sigpending` 用來得知有哪些信號正在 pending，只有在 `set` 指到非法記憶體位址才會回傳 `-1`，注意在 `fork` 後，pending 的信號不會被繼承。
 
 ---
 #### `sigsuspend`、`pause`、`sleep`
@@ -1371,6 +1371,36 @@ Stack: P1 P3  // longjmp
            ^  // where to jump?
 ```
 
+此外，從深層呼叫跳回去後，在那之前的 Stack Frame 也不保證會存在：
+```c
+jmp_buf env1, env2;
+void P1() {
+    if (setjmp(env1) == 0) {
+        P2();
+    } else {
+        printf("back to P1\n");
+        longjmp(env2, 1); // Undefined Behavior
+    }
+}
+void P2() {
+    P3();
+}
+void P3() {
+    if (setjmp(env2) == 0) {
+        longjmp(env1, 1);
+    } else {
+        printf("from P1\n");
+    }
+}
+```
+
+總結來看，`setjmp/longjmp` 的設計只能：
+1. 跳往未結束的函式
+2. 從深層函式跳往淺層
+
+除此之外的行為都是 Undefined Behavior。
+
+---
 ### `sigsetjmp/siglongjmp`
 
 回想一下在進入 Handler 時，系統會自動將接收到的信號加入信號遮罩，避免在執行 Handler 時被同個信號打斷，並在 Handler return 時將該信號移出遮罩。
