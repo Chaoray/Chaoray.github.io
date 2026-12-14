@@ -1433,7 +1433,3 @@ void siglongjmp(sigjmp_buf env, int val);
 兩者功能跟 `setjmp/longjmp` 相同，在 `sigsetjmp` 時可以傳入非 0 值，表示要儲存當下的 signal mask，之後 `siglongjmp` 回去就會恢復 mask。
 
 換言之 `savemask` 是一個 bool 值。
-
----
-## Thread
-
