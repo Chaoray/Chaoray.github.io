@@ -516,14 +516,13 @@ void* consumer(void* arg) {
 void* producer(void* arg) {
     pthread_mutex_lock(&mutex);
     flag = true;
-    pthread_cond_signal(&cond);
     pthread_mutex_unlock(&mutex);
+    pthread_cond_signal(&cond);
 }
 ```
 
 轉化成流程圖：
 ![](cond-flow-diagram.png)
-
 ### semaphore
 
 ### spinlock
