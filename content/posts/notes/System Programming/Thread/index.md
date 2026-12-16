@@ -348,6 +348,8 @@ Mutex (Mutual Exclusion)，中文互斥鎖，用來確保某個資源在同一�
 - 當 Mutex 被釋放時，所有在等待鎖的執行緒會一同競爭，在第一個執行序取得鎖後，其他執行緒會繼續阻塞。
 - 只有取得 Mutex 鎖的執行緒能夠釋放鎖。
 
+簡單比喻：想像有一個只有一把鑰匙的上鎖房間，門外有很多人（執行緒）會共同爭奪鑰匙，只有第一個搶到鑰匙的人可以開鎖進去房間，且房間一次只能容納一人。
+
 用上面的例子來講解：
 ```c
 int x = 10;
@@ -482,7 +484,7 @@ int pthread_cond_timedwait(pthread_cond_t *cond, pthread_mutex_t *mutex, const s
 ```
 
 `pthread_cond_wait` 阻塞目前的執行緒，並等待其他執行緒通知（notify）。
-- 呼叫 `pthread_cond_wait` 時，必須要持有 `mutex` 的鎖，否則是 Undefined Behavior（原因等等說）。
+- 呼叫 `pthread_cond_wait` 時，必須要持有 `mutex` 的鎖，否則是 Undefined Behavior（因為它會釋放鎖）。
 - 如果被 `cond` 阻塞，會自動釋放 `mutex` 鎖並進入休眠狀態
 - 當收到通知時，會自動重新**嘗試**取得 mutex 鎖，如果該 mutex 鎖已經被鎖上，則再次進入休眠。否則取得鎖，並從 `pthread_cond_wait` 返回。
 
@@ -523,6 +525,123 @@ void* producer(void* arg) {
 
 轉化成流程圖：
 ![](cond-flow-diagram.png)
+
+通常 Conditional Variable 會搭配一個 bool 條件使用來判斷是否某件事情發生了，因此從 `pthread_cond_wait` 返回不代表 bool 值為 `true`，僅僅表示有其他執行緒呼叫 `pthread_cond_signal` 而已。
+
+當執行緒被喚醒後，bool 值不為 `true` 的情況叫做 Spurious Wakeup，通常來說有兩種狀況會產生 Spurious Wakeup：
+1. 即使沒有執行緒呼叫 `signal/broadcast` 卻被喚醒
+2. 被喚醒後並取得鎖的期間，bool 被設成 `false`（多發於 `broadcast`）
+
+第一種情況原因是：系統確保「只有在收到訊號時才喚醒執行緒」開銷很高。系統為了讓 `pthread_cond_wait` 有比較低的開銷，允許 cv 不完全準確。還有可能因為接收到訊號後，該信號中斷 `pthread_cond_wait` 的執行並讓執行緒被喚醒。
+
+第二種情況原因可以考慮以下程式，三個 thread 並行的狀態：
+```c
+void* thread1() {
+    pthread_mutex_lock(&m);
+    while (a != 0) pthread_cond_wait(&v, &m);
+    pthread_mutex_unlock(&m);
+}
+void* thread2() {
+    pthread_mutex_lock(&m);
+    a = 0;
+    pthread_mutex_unlock(&m);
+    pthread_cond_signal(&v);
+}
+void* thread3() {
+    pthread_mutex_lock(&m);
+    a = 1;
+    pthread_mutex_unlock(&m);
+}
+```
+
+有可能執行流程是：
+1. thread 2 修改 `a=0` 並釋放鎖
+2. thread 3 取得鎖，修改 `a=1` 並釋放鎖
+3. thread 2 喚醒 thread 1
+4. thread 1 被喚醒，從 `pthread_cond_wait` 返回
+5. thread 1 檢測 `a!=0` 繼續陷入休眠
+
+在這個流程中，thread 1被喚醒了，但 `a!=0`，說明從 `pthread_cond_wait` 返回不等價條件成立。
+source: #[Why does pthread_cond_wait have spurious wakeups?](https://stackoverflow.com/questions/8594591/why-does-pthread-cond-wait-have-spurious-wakeups)
+
+所以就像在 producer-consumer 模式中所示範的，檢查條件是否成立不能使用 `if` 來檢查，必須使用 `while` 來防止 Spurious Wakeup 導致未預期的程式行為。
+
+再來說說 producer 的部份，是該先 `signal` 還是該先 `unlock(mutex)`？
+```c
+pthread_cond_signal(&v);
+pthread_mutex_unlock(&m);
+// or?
+pthread_mutex_unlock(&m);
+pthread_cond_signal(&v);
+```
+
+第一種寫法（先 `signal`），會導致多餘的 context switch：
+1. producer 呼叫 `signal` 喚醒 consumer
+2. 切到 consumer 發現鎖還沒被釋放，開始等待鎖
+3. 切回 producer 釋放鎖
+4. 再次切到 consumer 並取得鎖
+
+第二種寫法（後 `signal`）就沒有這個問題：
+1. producer 先釋放鎖再呼叫 `signal`
+2. 切到 consumer 取得鎖，繼續執行
+
+但第二種寫法要注意的是，如果 consumer 在喚醒後立刻呼叫 `pthread_cond_destroy(&v)` ，如果發生 Spurious Wakeup：
+1. producer 釋放鎖
+2. consumer 因為 spurious wakeup 醒來，呼叫 `destroy(&v)`
+3. producer 呼叫 `signal(&v)` ，那不炸了嗎？
+
+簡而言之如果不考慮效能，那第一種寫法是相對比較安全的（但你不要寫 `destroy` 不就好了）。
 ### semaphore
 
+semaphore ，中文號誌 / 訊號量，如果將 mutex 比喻成只有一把鑰匙的房間，semaphore 就是有很多把鑰匙的房間。
+
+Semaphore 的本質是一個整數計數器，搭配兩個原子操作：
+- **`wait()`：**
+    - 嘗試取得資源，將計數器減 1（`count--`）。
+    - 如果減完後 `count >= 0`，代表還有資源，執行緒順利通過並繼續執行。
+    - 如果 `count < 0`（或原本就是 0），代表資源已滿，執行緒會進入阻塞狀態排隊等待，直到有人釋放資源。
+- **`post()`：**
+    - 釋放資源，將計數器加 1（`count++`）。
+    - 如果有其他執行緒正在排隊等待，系統會喚醒其中一個。
+
+**初始化與釋放：**
+```c
+#incldue <semaphore.h>
+// Return 0 on success, -1 on error and set errno
+int sem_init(sem_t *sem, int pshared, unsigned int value);
+int sem_destroy(sem_t *sem);
+```
+
+`pshared` 是一個 bool 值，用來標示該 semaphore 能否在 process 間共用，而 `value` 則表示一開始計數器的值是多少（有幾把鑰匙）
+
+**`wait()`與 `post()` 操作：**
+```c
+#incldue <semaphore.h>
+// Return 0 on success, -1 on error and set errno
+int sem_wait(sem_t *sem);
+int sem_post(sem_t *sem);
+```
 ### spinlock
+
+mutex 能夠在等待鎖的時候進入阻塞狀態，此時不消耗 CPU 資源。相反的 spinlock 則不斷測試鎖的狀態，用一個迴圈等待鎖被釋放（spinning）。
+
+spinlock 的優點在於：mutex 「進入睡眠」與「被喚醒」需要進行 context switch，開銷會比較大，通常需要幾微秒。如果 Critical Section 的程式碼非常短（例如只修改幾個變數，耗時僅數十奈秒），用 spinlock 的成本遠低於 context switch 的成本。
+
+缺點也很明顯：等待期間 CPU 核心會維持 100% 使用率，不適合鎖定時間較長的操作，且在單核心系統上容易造成 deadlock。
+
+**初始化與釋放：**
+```c
+#include <pthread.h>
+// Return 0 on success, -1 on error and set errno
+int pthread_spin_init(pthread_spinlock_t *lock, int pshared);
+int pthread_spin_destroy(pthread_spinlock_t *lock);
+```
+
+**`lock()` 與 `unlock()` 操作：**
+```c
+#include <pthread.h>
+// Return 0 on success, -1 on error and set errno
+int pthread_spin_lock(pthread_spinlock_t *lock);
+int pthread_spin_trylock(pthread_spinlock_t *lock);
+int pthread_spin_unlock(pthread_spinlock_t *lock);
+```
