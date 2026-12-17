@@ -317,6 +317,107 @@ void* worker(void* arg) {
 
 此外，正常的 `return` 不會觸發清理函式，如果執行緒在 `push` 與 `pop` 之間直接執行 `return` 結束函式，清理函式不會被呼叫。若需提前離開執行緒，應改用 `pthread_exit()` 或跳轉至呼叫 `pthread_cleanup_pop()` 處。
 
+### Thread and `fork()`
+
+在某個 thread 呼叫 `fork()` 後，新的 child process 會只有該 thread 存在。
+
+在 `fork()` 後， child process 會繼承 parent 的 mutex、conditional variable 等等的狀態，因為 mutex 只能被上鎖的 thread 解鎖，該 mutex 可能永遠不會被解鎖。
+
+解決方法有兩個：
+1. 呼叫 `exec()` 蓋掉原本的 program
+2. 使用 fork handler 在 parent 中解除鎖
+
+```c
+#include <pthread.h>
+// returns 0 if OK, error number on failure
+int pthread_atfork(void (*prepare)(void), void (*parent)(void), void (*child)(void));
+```
+
+`pthread_atfork` 可以一次指定三個 handler，這些 handler 會在 `fork()` 附近被觸發：
+- `prepare`：**在 parent 內**，在 `fork()` 創建 child 之前被呼叫
+- `parent`：**在 parent 內**，在 `fork()` 創建 child 後，`fork()` 返回之前
+- `child`：**在 child 內**，在 `fork()` 返回前被呼叫
+
+三者也可以傳入 `NULL`，表示不設定該 handler。
+
+舉例來說：
+```c
+pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
+int shared_data = 0;
+void prepare() {
+    pthread_mutex_lock(&mutex);
+}
+void parent() {
+    pthread_mutex_unlock(&mutex);
+}
+void child() {
+    pthread_mutex_unlock(&mutex);
+}
+void* thread_function(void* arg) {
+    pthread_mutex_lock(&mutex);
+    shared_data++;
+    pthread_mutex_unlock(&mutex);
+    return NULL;
+}
+int main() {
+	pthread_atfork(prepare, parent, child);
+	pthread_create(&thread, MULL, thread_function, NULL);
+	if (fork() == 0)
+		exit(0);
+	else
+		printf(“%d\n”, shared_data);
+}
+```
+
+執行流程大致如下：
+1. `thread_function()` 獲取鎖
+2. `main()` 呼叫 `fork()`
+3. `prepare()` 卡住 `fork()` 直到 `thread_function` 釋放鎖再獲取鎖（注意此時鎖由 main thread 持有）
+4. `fork()` 創建 child process
+5. 在 child 內，`child()` 釋放鎖（由 main thread 呼叫）
+6. 在 parent 內，`parent()` 釋放鎖（由 main thread 呼叫）
+
+### Thread and Signals
+
+在這裡要釐清一下：
+- signal handler 是由整個 process 共用的
+- signal mask 是每個 thread 獨有的
+- 在呼叫 `pthread_create()` 時，signal mask 會從 parent thread 繼承給 child thread
+
+當一個 signal 抵達時：
+- 與硬體錯誤相關的信號，會送給造成該錯誤的 thread
+- 除此之外的信號，會送給隨機一個 thread
+
+所以 signal handler 會由哪個 thread 執行取決於該 signal 的類型。
+
+```c
+#include <signal.h>
+// all returns 0 if OK, error number on failure
+int pthread_sigmask(int how, const sigset_t *set, sigset_t *oset);
+int sigwait(const sigset_t *set, int *sig);
+```
+
+`pthread_sigmask` 修改目前呼叫該函式的 thread 的 signal mask，使用方法與 `sigprocmask` 相同。
+那之前的 `sigprocmask` 是修改哪個 thread 的 signal mask？在 POSIX 標準中，如果程式是多執行緒的，呼叫 `sigprocmask()` 的行為是 Undefined Behavior。在 Linux 中，會修改呼叫 `sigprocmask` 的 thread 的 signal mask。
+
+`sigwait` 阻塞目前 thread 的執行，直到 `set` 指定的其中一個信號被被該 thread「捕獲」。在呼叫 `sigwait` 前應改使用 `pthread_sigmask` 阻擋 `set` 指定的所有信號。
+
+「捕獲」舉體來說是：
+- 當指定的信號送到 process 時，`sigwait` 會暫時解鎖該信號，並將其從 pending 狀態移出，並恢復 signal mask
+- 此時原本處理該信號的 signal handler 不會被呼叫
+- `sig` 指標則回傳該信號值
+
+類比來說，即使用目前的 thread 當作 signal handler 使用。
+如果使用 `sigwait` 捕捉 `SIGSTOP` 或 `SIGKILL` 會回傳錯誤，如果多個 thread 同時使用 `sigwait` 捕捉信號，只有一個 thread 會從 `sigwait` 返回。
+
+```c
+#include <signal.h>
+// returns 0 if OK, error number on failure
+int pthread_kill(pthread_t thread, int signo);
+```
+
+`pthread_kill` 可以傳送信號 `signo` 給指定的 `thread`，如果傳送的是 `SIGKILL` 信號，則當該 thread 接收到信號時，整個 process 會被終止。
+
 ## Synchronization
 
 多線程的難點在於無法控制哪件事情先發生，舉例來說，兩個 thread 同時修改一個變數 `x`：
