@@ -61,6 +61,7 @@ uid_t geteuid(void); // return the effective uid
 gid_t getgid(void); // return the real gid
 gid_t getegid(void); // return the effective gid
 ```
+
 ## Process Lifecycle
 
 前面提到 Process 會有執行狀態，分別是 New、Ready、Running、Waiting、Terminated：
@@ -1198,6 +1199,29 @@ char* strtoupper(char* str) {
 Unix 有舉出 Reentrant System Calls：
 ![](reentrant.png)
 
+#### code trace
+
+這裡主要回答這些問題：
+1. signal 與 signal handler 是如何被儲存的？
+2. signal 何時被處理？又是如何處理的？
+3. 送給 process 與送給 thread 的 signal 有何不同？
+
+**一、signal 與 signal handler 是如何被儲存的？**
+- 在 Linux kernel 中，每個 thread 都有一個對應的資料結構 `task_struct`（對 `task_struct`不是 PCB），裡面存放了與信號相關的資訊，主要透過 `sigset_t`  bitmask 儲存。
+- 先假設信號的範圍是 1-31，也就是預設信號（`SIGINT`、`SIGKILL` 那類），這些信號會存在 `task_struct->pending` 這個 bitmask 中。如果在 thread 處理前連續送了 5 次 `SIGINT`，bit 只會維持在 `1`，最後 thread 只會收到一次。
+- `task_struct->blocked` 也是一個 bitmask。如果某個 bit 是 `1`，信號依然會留在 `pending` 中，直到該 bit 被解除遮蔽。但如果該信號的處理行為是 `SIG_IGN`，那麼 kernel 不會將該信號加入 `pending` 中。
+- signal handler 則是存在 `task_struct->sighand->action` 中，記錄著這個信號是 `SIG_DFL`、`SIG_IGN`，還是呼叫哪個 signal handler 函式位址。
+
+**二、signal 何時被處理？又是如何處理的？**
+- 當行程因為 System Call 結束、硬體中斷結束、被排程器重新喚醒，所有準備從 Kernel Space 切換回 User Space 的時刻，kernel 會順便檢查是否有未遮蔽且等待處理的信號，如果有 kernel 就會進入信號處理流程。
+- Kernel 會在 Stack 上，加入一塊叫做 Signal Frame 的資料。這塊資料裡面存放了行程原本的 CPU 暫存器狀態（包括原本的 `PC/RIP` 指令指標、Stack Pointer、各通用暫存器等）。
+- 一回到 User Space，CPU 就會以為自己「本來就是要去執行 signal handler」，於是開始跑 signal handler 的程式碼。
+- 當 signal handler 執行完畢（遇到 `return`），CPU 會跳到剛剛放在 stack 上的返回位址，觸發一個系統呼叫 `rt_sigreturn()`，讓執行權再次回到 Kernel Space。Kernel 收到 `rt_sigreturn` 後，會從 Stack 上的 Signal Frame 把原本保存的 CPU 暫存器狀態還原。
+
+**三、送給 process 與送給 thread 的 signal 有何不同？**
+- 針對特定 thread 的信號：這類信號只會送進該 thread 自己的 `pending` 佇列，因此只看該 thread 自己的 mask，不會轉交給其他 thread 處理。
+- 針對整個 process 發送的信號：Kernel 會挑出「任何一個沒有 block 這個信號」的 thread 來處理它，如果所有 thread 都 block 住了，信號就會一直留在 `task_struct->shared_pending` 中，直到有任何一個 thread 解除了這個信號的 mask。
+
 ---
 ## Nonlocal Jumps
 
@@ -1433,3 +1457,97 @@ void siglongjmp(sigjmp_buf env, int val);
 兩者功能跟 `setjmp/longjmp` 相同，在 `sigsetjmp` 時可以傳入非 0 值，表示要儲存當下的 signal mask，之後 `siglongjmp` 回去就會恢復 mask。
 
 換言之 `savemask` 是一個 bool 值。
+
+## Process Memory Layout
+
+在 Unix 系統中，進程被設計為不需要知道其他進程的記憶體長什麼樣子，比方說 Firefox 在執行時不需要知道 Chrome 使用哪些實體記憶體區段，以及存取某個位址會不會干擾到 Chrome 正常運作。
+
+因此，每個進程都有自己的「記憶體位址空間」，稱作虛擬記憶體。在虛擬記憶體的架構下，每個進程可以隨意存取自己虛擬記憶體中的資料。在存取時，由硬體 Memory Mapping Unit 將虛擬記憶體的位址轉換成實體記憶體上的位址。
+
+在 64 位元的系統中，虛擬記憶體的位址範圍從 `0x0000000000000000` 到 `0xFFFFFFFFFFFFFFFF`，總大小為 256 TiB。其中某些區段被劃分成專屬用途，從低位到高位分別是：
+
+![](proc-memory-layout.png)
+
+在知道哪些變數會存在什麼區段後，可以寫程式得知目前 process 的記憶體分布：
+```c
+int global_var;
+int main() {
+    int local_var;
+    int* heap_var = (int*)malloc(sizeof(int));
+    printf("bss around %p\n", &global_var);
+    printf("stack around %p\n", &local_var);
+    printf("heap around %p\n", heap_var);
+}
+```
+輸出：
+```
+bss around 0x57a39cddd014
+stack around 0x7fff50183f5c
+heap around 0x57a3d1735010
+```
+
+現在大多家用電腦的記憶體容量為 8GB~32GB，明顯小於上限 256TB，那 Unix 是如何對每個進程管理虛擬記憶體的？在每個進程裡面，又是如何管理某段地址儲存什麼東西？
+
+在 Linux 中，每個行程的虛擬位址空間（`mm_struct`）只記錄「目前合法且正在使用中的連續記憶體區間」，每一個區間就是一個 Virtual Memory Area（VMA，`struct vm_area_struct`）。上圖中的每一個區塊都是一個 VMA，比方說 Text segment 是一段 VMA，Stack 也是一段 VMA。
+
+每個 VMA 主要記錄這幾件事：
+1. 區間範圍：`vm_start` 與 `vm_end`。
+2. 存取權限：`vm_flags`（是否可讀 `R`、可寫 `W`、可執行 `X`，或是 shared / private）。
+3. 對應的實體來源：這段位址背後是對應到哪個檔案（`vm_file` + offset），還是沒有對應檔案的匿名記憶體（如 Heap/Stack）。
+
+進程的 `mm_struct` 會透過 Maple Tree 把所有 VMA 組織起來，用來快速查詢某個虛擬位址落在哪一個 VMA 內。但存取記憶體不會用到 VMA， VMA 只是用來管理記憶體區段的用途以及權限等等。
+
+可以用該指令查詢目前進程的 VMA：
+```bash
+cat /proc/self/maps
+```
+
+### `mmap`
+
+`mmap` 用來向 Kernel 申請建立一個新的 VMA，即在現有的虛擬位址空間裡劃出一塊合法區域，這塊記憶體通常位在 Memory Mapped Segment。
+
+```c
+#include <sys/mman.h>
+// Returns: the starting address of mapped region if OK, MAP_FAILED on error
+void *mmap(void *addr, size_t len, int prot, int flags, int fd, off_t offset);
+// Returns: 0 if OK, -1 on error
+int munmap(void *addr, size_t len);
+```
+
+- `addr` 指定分配的 VMA 開始的地址
+	- 如果 `addr==NULL`，由 kernel 決定地址
+	- 如果 `addr!=NULL`，kernel 會把這個地址當作提示，具體行為取決於 `flags` 是否傳入 `MAP_FIXED`
+- `len` 指定 VMA 的大小
+- `prot`：指定 VMA 的存取權限
+	- 可以是 `PROT_READ`、`PROT_WRITE`、`PROT_EXEC` 的 bitwise OR，或只傳入 `PROT_NONE`
+	- `PROT_READ/PROT_WRITE/PROT_EXEC`：Region can be read/write/exec
+	- `PROT_NONE`：Region cannot be accessed
+- `flags`：可以是 `MAP_SHARED` 、 `MAP_PRIVATE`、或 `MAP_ANONYMOUS` 與 `MAP_FIXED` 的 bitwise OR
+	- `MAP_SHARED`：所有對於這塊區域的改動會在進程間共享，如果 `fd` 指向一個檔案，對該區域的改動會作用到檔案上
+	- `MAP_PRIVATE`：這塊區域採用 COW，改動不會寫回原檔案，且不會影響其他進程
+	- `MAP_ANONYMOUS`：不對應任何檔案，純粹配置一塊初始化為 0 的記憶體（此時 `fd` 設為 `-1`、`offset` 設為 `0`）
+	- `MAP_FIXED`：告訴 kernel 在 `addr` 指定的位置配置 VMA，如果不行那 `mmap` 回傳 `MAP_FAILED`
+- `fd`：指定這塊 VMA 的來源 file descriptor
+- `off`：`fd` 的 offset
+- `munmap` 則把指定 `addr` 開頭的且大小為 `len` 的區段釋放回去
+
+因為 `mmap` 只是在 Maple Tree 上加入一個新的區間，並沒有實際分配對應的實體記憶體（有點像 File Hole）。
+只有當存取到沒有配置記憶體的區段，才引發 Page Fault，此時才真正分配記憶體並將與實體地址的對應關係加入 Page Table 中。
+
+注意這跟 `malloc` 的行為不同，`malloc` 實際上是操作 Heap 的整塊 VMA，如果目前 Heap 內的空間不夠用了，才會延伸 Heap 的 VMA 並分配新的空間（用 `sbrk(2)`）。
+如果 Heap 內的空間還夠，那麼只是將 Heap 內某塊空間發配給程式。不過 `malloc` 在分配大型記憶體空間（超過 128KiB）時，不會去擴張 Heap，反而會呼叫 `mmap` 直接劃出一塊新的大空間。
+可以把 `malloc` 想成 User Space 的一種 `mmap` ，因為已經劃分出一大塊記憶體了，只要在 User Space 分配給要用的人，並在釋放時自行紀錄這塊記憶體沒用到即可，不需要進入 Kernel Space。
+
+`mmap` 的用途：
+1. 高效讀寫大型檔案：處理數百 MB 甚至數 GB 的檔案時，不需要先在記憶體配置等大的緩衝區再呼叫 `read()`，系統會透過缺頁中斷（page fault）按需將實際存取到的分頁載入記憶體，並支援隨機存取（random access）。資料庫系統（如 SQLite、LMDB）常用此機制。
+2. IPC：多個行程同時以 `MAP_SHARED` 映射同一個檔案，或由父行程建立 `MAP_SHARED | MAP_ANONYMOUS` 映射後再 `fork()`，不同進程就能直接讀寫同一塊實體記憶體，是目前速度最快的 IPC 方式之一。
+3. 配置大型記憶體：C 標準函式庫（如 glibc 的 `malloc`）在程式申請超過特定門檻（預設通常為 128 KB）的記憶體時，底層不會去擴張 `heap`，而是直接呼叫 `mmap(..., MAP_ANONYMOUS | MAP_PRIVATE, -1, 0)`，釋放時再用 `munmap` 立即歸還給作業系統，減少記憶體碎片。
+4. 載入執行檔與動態函式庫：作業系統在啟動程式或載入 `.so` 共享函式庫時，底層正是透過 `mmap` 將程式碼區段（以 `PROT_READ | PROT_EXEC`）映射到行程空間，並讓多個執行相同程式的進程共用同一份唯讀實體記憶體。
+
+```c
+#include <sys/mman.h>
+// Returns: 0 if OK, -1 on error
+int mprotect(void *addr, size_t len, int prot);
+```
+`mprotect` 更改指定 `addr` 開頭且大小為 `len` 的記憶體區段權限。
+`prot`：可以是 `PROT_READ`、`PROT_WRITE`、`PROT_EXEC` 的 bitwise OR，或只傳入 `PROT_NONE`
