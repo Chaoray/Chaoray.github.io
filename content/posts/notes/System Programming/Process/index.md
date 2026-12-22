@@ -1512,6 +1512,7 @@ cat /proc/self/maps
 void *mmap(void *addr, size_t len, int prot, int flags, int fd, off_t offset);
 // Returns: 0 if OK, -1 on error
 int munmap(void *addr, size_t len);
+int mprotect(void *addr, size_t len, int prot);
 ```
 
 - `addr` 指定分配的 VMA 開始的地址
@@ -1530,6 +1531,7 @@ int munmap(void *addr, size_t len);
 - `fd`：指定這塊 VMA 的來源 file descriptor
 - `off`：`fd` 的 offset
 - `munmap` 則把指定 `addr` 開頭的且大小為 `len` 的區段釋放回去
+- `mprotect` 更改指定 `addr` 開頭且大小為 `len` 的記憶體區段權限
 
 因為 `mmap` 只是在 Maple Tree 上加入一個新的區間，並沒有實際分配對應的實體記憶體（有點像 File Hole）。
 只有當存取到沒有配置記憶體的區段，才引發 Page Fault，此時才真正分配記憶體並將與實體地址的對應關係加入 Page Table 中。
@@ -1544,10 +1546,93 @@ int munmap(void *addr, size_t len);
 3. 配置大型記憶體：C 標準函式庫（如 glibc 的 `malloc`）在程式申請超過特定門檻（預設通常為 128 KB）的記憶體時，底層不會去擴張 `heap`，而是直接呼叫 `mmap(..., MAP_ANONYMOUS | MAP_PRIVATE, -1, 0)`，釋放時再用 `munmap` 立即歸還給作業系統，減少記憶體碎片。
 4. 載入執行檔與動態函式庫：作業系統在啟動程式或載入 `.so` 共享函式庫時，底層正是透過 `mmap` 將程式碼區段（以 `PROT_READ | PROT_EXEC`）映射到行程空間，並讓多個執行相同程式的進程共用同一份唯讀實體記憶體。
 
+舉例，使用 `mmap` 複製檔案：
 ```c
-#include <sys/mman.h>
-// Returns: 0 if OK, -1 on error
-int mprotect(void *addr, size_t len, int prot);
+int main() {
+    int fd1 = open("file1", O_RDONLY);
+    int fd2 = open("file2", O_RDWR | O_CREAT | O_TRUNC, 0644);
+    
+    struct stat statbuf;
+    fstat(fd1, &statbuf);
+    size_t sz = statbuf.st_size;
+    ftruncate(fd2, sz); // resize fd2 to sz
+    
+    void* src = mmap(NULL, sz, PROT_READ, MAP_SHARED, fd1, 0);
+    void* dst = mmap(NULL, sz, PROT_WRITE, MAP_SHARED, fd2, 0);
+    
+    close(fd1); // 關閉不影響記憶體映射
+    close(fd2);
+    
+    memcpy(dst, src, sz);
+    munmap(src, sz);
+    munmap(dst, sz);
+    printf("file size %lu copied.\n", sz);
+}
 ```
-`mprotect` 更改指定 `addr` 開頭且大小為 `len` 的記憶體區段權限。
-`prot`：可以是 `PROT_READ`、`PROT_WRITE`、`PROT_EXEC` 的 bitwise OR，或只傳入 `PROT_NONE`
+輸出：
+```
+$ cat file1
+merry christmas!
+$ ./a.out
+file size 17 copied.
+$ cat file2
+merry christmas!
+```
+
+舉例，使用 `mmap` 做 IPC：
+```c
+typedef struct {
+    bool flag;
+    int data;
+	pthread_mutex_t mutex;
+	pthread_cond_t cond;
+} ipc_t;
+
+int main() {
+	ipc_t* ipc;
+	ipc = (ipc_t*)mmap(NULL, sizeof(ipc_t), PROT_READ | PROT_WRITE,
+	                   MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+	
+	pthread_mutexattr_t mutexattr;
+	pthread_mutexattr_init(&mutexattr);
+	pthread_mutexattr_setpshared(&mutexattr, PTHREAD_PROCESS_SHARED);
+	pthread_mutex_init(&ipc->mutex, &mutexattr);
+	pthread_mutexattr_destroy(&mutexattr);
+	
+	pthread_condattr_t condattr;
+	pthread_condattr_init(&condattr);
+	pthread_condattr_setpshared(&condattr, PTHREAD_PROCESS_SHARED);
+	pthread_cond_init(&ipc->cond, &condattr);
+	pthread_condattr_destroy(&condattr);
+	
+	ipc->flag = false;
+	ipc->data = 0;
+	
+	pid_t pid = fork();
+	if (pid == 0) {
+	    sleep(1);
+		pthread_mutex_lock(&ipc->mutex);
+		ipc->flag = true;
+		ipc->data = 42;
+		pthread_cond_signal(&ipc->cond);
+		pthread_mutex_unlock(&ipc->mutex);
+		exit(0);
+	}
+	
+	pthread_mutex_lock(&ipc->mutex);
+	while (!ipc->flag)
+		pthread_cond_wait(&ipc->cond, &ipc->mutex);
+	printf("received data: %d\n", ipc->data);
+	pthread_mutex_unlock(&ipc->mutex);
+	
+	wait(NULL);
+	pthread_mutex_destroy(&ipc->mutex);
+	pthread_cond_destroy(&ipc->cond);
+	munmap(ipc, sizeof(ipc_t));
+	return 0;
+}
+```
+輸出：
+```
+received data: 42
+```
